@@ -33,7 +33,7 @@ type Toolkit = {
 };
 
 
-// O módulo WASM do Verovio (7,4 MB) vai em 3 partes de texto em
+// O módulo WASM do Verovio (7,4 MB) vai em 8 partes de texto em
 // vendor/ (o push recusa o arquivo único): junta e importa como blob.
 async function carregarCriadorModulo(): Promise<() => Promise<unknown>> {
   if (typeof window === "undefined") {
@@ -42,7 +42,7 @@ async function carregarCriadorModulo(): Promise<() => Promise<unknown>> {
   }
   const base = import.meta.env.BASE_URL || "./";
   const partes = await Promise.all(
-    [1, 2, 3].map(async (i) => {
+    [1, 2, 3, 4, 5, 6, 7, 8].map(async (i) => {
       const r = await fetch(`${base}vendor/verovio-parte-${i}.txt`);
       if (!r.ok) throw new Error("Não consegui carregar o desenhador.");
       return r.text();
