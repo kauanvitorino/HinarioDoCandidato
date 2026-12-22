@@ -1,0 +1,104 @@
+/* Hinário do Candidato — estante de orquestra à noite: tinta profunda, papel quente,
+   latão nos acentos. A partitura é sempre papel, nos dois modos. */
+@font-face {
+  font-family: "Musica";
+  src: url(data:font/woff2;base64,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) format("woff2");
+  font-display: block;
+}
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+  --font-serif: Palatino, "Iowan Old Style", "Book Antiqua", Georgia, serif;
+}
+
+:root {
+  color-scheme: light dark;
+  --bg: #efe7d6;
+  --surface: #fbf7ec;
+  --surface-alt: #f3ecd9;
+  --text: #23201a;
+  --dim: #6f675a;
+  --border: #ddd2ba;
+  --accent: #9a7b1c;
+  --on-accent: #fffaf0;
+  --paper: #f8f2e2;
+  --ink: #26221a;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface-alt);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #101623;
+    --surface: #1a2233;
+    --surface-alt: #141b29;
+    --text: #ece5d3;
+    --dim: #a49a86;
+    --border: #2c3648;
+    --accent: #c9a227;
+    --on-accent: #171204;
+    --paper: #f4ecd9;
+    --ink: #26221a;
+  }
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2.25rem;
+  }
+  body {
+    background: var(--bg);
+    color: var(--text);
+  }
+}
+
+.font-musica { font-family: "Musica", serif; }
+
+/* Folha da partitura — mesmo padrão do app de transcrição: folha
+   branca, tinta preta, nos dois modos. */
+.folha {
+  background: #ffffff;
+  color: #111111;
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.28);
+}
+
+/* Folha desenhada pelo Verovio, igual ao app de transcrição: o SVG
+   ocupa a largura da folha e a altura acompanha. */
+.folha-verovio .pagina-verovio svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+@keyframes pulso-tempo {
+  0% { transform: scale(1.45); }
+  100% { transform: scale(1); }
+}
+.pulso { animation: pulso-tempo 180ms ease-out; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pulso { animation: none; }
+}
