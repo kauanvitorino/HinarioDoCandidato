@@ -182,6 +182,13 @@ export function App() {
           {tela === "hino" && infoAberto && (
             <p className="truncate pb-1.5 font-serif text-[11px] leading-4 tracking-tight text-[var(--dim)] italic">
               {cabecalhoHino(infoAberto)}
+              {infoAberto.rev && (
+                <span className="not-italic">
+                  {" "}
+                  · {infoAberto.rev === "divergencia" ? "⚠" : "◐"} só
+                  conferir
+                </span>
+              )}
             </p>
           )}
         </div>
@@ -725,6 +732,19 @@ function LinhaHino({
         <span className="min-w-0 flex-1 truncate font-serif text-lg">
           {hino.t}
         </span>
+        {hino.rev && (
+          <span
+            className="shrink-0 self-center text-sm text-amber-600 dark:text-amber-400"
+            title={hino.revNota ?? "Só conferir na base"}
+            aria-label={
+              hino.rev === "divergencia"
+                ? "Divergência na base, só conferir"
+                : "Incerteza na base, só conferir"
+            }
+          >
+            {hino.rev === "divergencia" ? "⚠" : "◐"}
+          </span>
+        )}
         {rabiscado && (
           <PenLine
             size={15}

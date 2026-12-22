@@ -20,7 +20,23 @@ export interface Traco {
   pontos: [number, number][];
 }
 
-export type Ferramenta = "mover" | "caneta" | "borracha";
+/** Caixa de texto sobre a folha, nas mesmas coordenadas do rabisco. */
+export interface CaixaTexto {
+  tipo: "texto";
+  cor: string;
+  x: number;
+  y: number;
+  texto: string;
+}
+
+export type Anotacao = Traco | CaixaTexto;
+
+export const ehTexto = (a: Anotacao): a is CaixaTexto =>
+  (a as CaixaTexto).tipo === "texto";
+
+export type Ferramenta = "mover" | "caneta" | "texto" | "borracha";
+
+const FONTE_TEXTO = 460;
 
 interface CaixaCompasso {
   // coordenadas da camada de rabisco (viewBox da folha empilhada),
@@ -78,23 +94,39 @@ export function Partitura({
   onPontoTraco,
   onFimTraco,
   onApagarTraco,
+  onNovoTexto,
+  onEditarTexto,
+  onMoverTexto,
   onClicarCompasso,
   zoom,
+  dinamicaAutomatica,
 }: {
   numero: string;
   vozDestaque: number;
   vozesAtivas?: boolean[];
   compassoAtual: number;
-  tracos: Traco[];
+  tracos: Anotacao[];
   tracoAtual: Traco | null;
   ferramenta: Ferramenta;
   onInicioTraco: (p: [number, number]) => void;
   onPontoTraco: (p: [number, number]) => void;
   onFimTraco: () => void;
   onApagarTraco: (indice: number) => void;
+  /** Toque na folha com a ferramenta Texto: nova caixa naquele ponto. */
+  onNovoTexto: (p: [number, number]) => void;
+  /** Toque numa caixa de texto (sem arrastar): editar o texto. */
+  onEditarTexto: (indice: number) => void;
+  /** Arrastar uma caixa de texto para outro lugar da folha. */
+  onMoverTexto: (indice: number, p: [number, number]) => void;
   /** Toque curto num compasso (ferramenta Mover): tocar a partir dele. */
   onClicarCompasso?: (indice: number) => void;
   zoom: number;
+  /** Camada Dinâmica automática (sugestão pela expressão, mesma da
+   *  Transcrição); null = folha limpa da base. */
+  dinamicaAutomatica?: {
+    inicial: "ppp" | "pp" | "p" | "mp" | "mf" | "f" | "ff" | "fff";
+    climax: "ppp" | "pp" | "p" | "mp" | "mf" | "f" | "ff" | "fff" | null;
+  } | null;
 }) {
   const [paginas, setPaginas] = useState<PaginaDesenhada[] | null>(null);
   const [erro, setErro] = useState<string | null>(null);
@@ -104,6 +136,12 @@ export function Partitura({
   const [caixas, setCaixas] = useState<CaixaCompasso[]>([]);
   const caixasRef = useRef<CaixaCompasso[]>([]);
   const desenhando = useRef(false);
+  const arrastandoTexto = useRef<{
+    indice: number;
+    inicio: [number, number];
+    origem: [number, number];
+    moveu: boolean;
+  } | null>(null);
   const toque = useRef<{ x: number; y: number; t: number } | null>(null);
 
   useEffect(() => {
@@ -111,7 +149,7 @@ export function Partitura({
     setPaginas(null);
     setErro(null);
     api
-      .renderHymnSheet({ numero })
+      .renderHymnSheet({ numero, dinamicaAutomatica: dinamicaAutomatica ?? null })
       .then(({ paginas: desenho }) => {
         if (!cancelado) setPaginas(desenho);
       })
@@ -127,7 +165,7 @@ export function Partitura({
     return () => {
       cancelado = true;
     };
-  }, [numero, tentativa]);
+  }, [numero, tentativa, dinamicaAutomatica]);
 
   const larguraFolha = paginas?.[0]?.largura ?? 14000;
   const alturaFolha = paginas
@@ -275,6 +313,11 @@ export function Partitura({
     ferramenta === "caneta" || e.pointerType === "pen";
 
   const aoDescer = (e: React.PointerEvent) => {
+    if (ferramenta === "texto") {
+      const p = paraCoordenada(e);
+      if (p) onNovoTexto(p);
+      return;
+    }
     if (ferramenta === "mover" && e.pointerType !== "pen") {
       toque.current = { x: e.clientX, y: e.clientY, t: performance.now() };
     }
@@ -287,11 +330,33 @@ export function Partitura({
     onInicioTraco(p);
   };
   const aoMover = (e: React.PointerEvent) => {
+    const arrasto = arrastandoTexto.current;
+    if (arrasto) {
+      const p = paraCoordenada(e);
+      if (p) {
+        const dx = p[0] - arrasto.inicio[0];
+        const dy = p[1] - arrasto.inicio[1];
+        if (Math.hypot(dx, dy) > 90) arrasto.moveu = true;
+        if (arrasto.moveu) {
+          onMoverTexto(arrasto.indice, [
+            arrasto.origem[0] + dx,
+            arrasto.origem[1] + dy,
+          ]);
+        }
+      }
+      return;
+    }
     if (!desenhando.current) return;
     const p = paraCoordenada(e);
     if (p) onPontoTraco(p);
   };
   const aoSoltar = (e: React.PointerEvent) => {
+    const arrasto = arrastandoTexto.current;
+    if (arrasto) {
+      arrastandoTexto.current = null;
+      if (!arrasto.moveu) onEditarTexto(arrasto.indice);
+      return;
+    }
     // toque curto sem arrastar = clicar no compasso para tocar dali
     // (arrastar continua sendo rolar a folha; a rolagem cancela o toque)
     if (toque.current && ferramenta === "mover" && onClicarCompasso) {
@@ -333,6 +398,7 @@ export function Partitura({
     onFimTraco();
   };
   const aoCancelar = () => {
+    arrastandoTexto.current = null;
     toque.current = null;
     if (!desenhando.current) return;
     desenhando.current = false;
@@ -393,9 +459,11 @@ export function Partitura({
           cursor:
             ferramenta === "caneta"
               ? "crosshair"
-              : ferramenta === "borracha"
-                ? "pointer"
-                : undefined,
+              : ferramenta === "texto"
+                ? "text"
+                : ferramenta === "borracha"
+                  ? "pointer"
+                  : undefined,
         }}
         aria-hidden
         onPointerDown={aoDescer}
@@ -417,8 +485,76 @@ export function Partitura({
             style={{ pointerEvents: "none" }}
           />
         )}
-        {tracos.map((tracoOriginal, i) => {
-          const traco = tracoNaFolha(tracoOriginal, larguraFolha);
+        {tracos.map((anotacao, i) => {
+          if (ehTexto(anotacao)) {
+            const linhas = anotacao.texto.split("\n");
+            const larguraCaixa =
+              Math.max(...linhas.map((l) => l.length), 1) *
+                FONTE_TEXTO *
+                0.52 +
+              220;
+            const alturaCaixa = linhas.length * FONTE_TEXTO * 1.25 + 180;
+            return (
+              <g
+                key={i}
+                style={{
+                  pointerEvents:
+                    ferramenta === "texto" || ferramenta === "borracha"
+                      ? "all"
+                      : "none",
+                  cursor:
+                    ferramenta === "borracha" ? "pointer" : "move",
+                }}
+                onPointerDown={(e) => {
+                  e.stopPropagation();
+                  if (ferramenta === "borracha") {
+                    onApagarTraco(i);
+                    return;
+                  }
+                  const p = paraCoordenada(e);
+                  if (!p) return;
+                  arrastandoTexto.current = {
+                    indice: i,
+                    inicio: p,
+                    origem: [anotacao.x, anotacao.y],
+                    moveu: false,
+                  };
+                  (e.target as Element).setPointerCapture?.(e.pointerId);
+                }}
+              >
+                <rect
+                  x={anotacao.x - 110}
+                  y={anotacao.y - 90}
+                  width={larguraCaixa}
+                  height={alturaCaixa}
+                  rx={90}
+                  fill="#fff8dc"
+                  fillOpacity={0.88}
+                  stroke={anotacao.cor}
+                  strokeWidth={26}
+                />
+                <text
+                  x={anotacao.x}
+                  y={anotacao.y + FONTE_TEXTO * 0.82}
+                  fontSize={FONTE_TEXTO}
+                  fontFamily="Georgia, 'Times New Roman', serif"
+                  fill={anotacao.cor}
+                  style={{ pointerEvents: "none" }}
+                >
+                  {linhas.map((linha, j) => (
+                    <tspan
+                      key={j}
+                      x={anotacao.x}
+                      dy={j === 0 ? 0 : FONTE_TEXTO * 1.25}
+                    >
+                      {linha || " "}
+                    </tspan>
+                  ))}
+                </text>
+              </g>
+            );
+          }
+          const traco = tracoNaFolha(anotacao, larguraFolha);
           return (
             <g key={i}>
               {ferramenta === "borracha" && (

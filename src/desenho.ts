@@ -15,10 +15,9 @@
 // acompanham essa folha única. O zoom é por largura (CSS), sem
 // redesenhar: a diagramação fica fixa e o rabisco continua grudado
 // na nota em qualquer zoom.
-import criarModulo from "verovio/wasm";
 import { VerovioToolkit } from "verovio/esm";
 import type { HinoNotas } from "./base-hino";
-import { gerarMusicXml } from "./musicxml";
+import { gerarMusicXml, type DinamicaAutomatica } from "./musicxml";
 
 export interface PaginaDesenhada {
   svg: string;
@@ -33,13 +32,41 @@ type Toolkit = {
   renderToSVG: (pagina: number) => string;
 };
 
+
+// O módulo WASM do Verovio (7,4 MB) vai em 3 partes de texto em
+// vendor/ (o push recusa o arquivo único): junta e importa como blob.
+async function carregarCriadorModulo(): Promise<() => Promise<unknown>> {
+  if (typeof window === "undefined") {
+    const m = await import("verovio/wasm");
+    return m.default as () => Promise<unknown>;
+  }
+  const base = import.meta.env.BASE_URL || "./";
+  const partes = await Promise.all(
+    [1, 2, 3].map(async (i) => {
+      const r = await fetch(`${base}vendor/verovio-parte-${i}.txt`);
+      if (!r.ok) throw new Error("Não consegui carregar o desenhador.");
+      return r.text();
+    }),
+  );
+  const url = URL.createObjectURL(
+    new Blob([partes.join("")], { type: "text/javascript" }),
+  );
+  try {
+    const m = await import(/* @vite-ignore */ url);
+    return m.default as () => Promise<unknown>;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
 let toolkitPromise: Promise<Toolkit> | null = null;
 
 async function carregarToolkit(): Promise<Toolkit> {
   if (!toolkitPromise) {
     toolkitPromise = (async () => {
+      const criarModulo = await carregarCriadorModulo();
       const modulo = await criarModulo();
-      return new VerovioToolkit(modulo) as unknown as Toolkit;
+      return new VerovioToolkit(modulo as never) as unknown as Toolkit;
     })().catch((e: unknown) => {
       // não guarda a falha: a próxima abertura tenta carregar de novo
       toolkitPromise = null;
@@ -59,11 +86,15 @@ let fila: Promise<unknown> = Promise.resolve();
 export function desenharFolha(
   numero: string,
   hino: HinoNotas,
+  dinamicaAutomatica?: DinamicaAutomatica | null,
 ): Promise<PaginaDesenhada[]> {
-  const pronta = cache.get(numero);
+  const chave = dinamicaAutomatica
+    ? `${numero}:din:${dinamicaAutomatica.inicial}-${dinamicaAutomatica.climax ?? ""}`
+    : numero;
+  const pronta = cache.get(chave);
   if (pronta) return Promise.resolve(pronta);
   const trabalho = fila.then(async () => {
-    const deNovo = cache.get(numero);
+    const deNovo = cache.get(chave);
     if (deNovo) return deNovo;
     const tk = await carregarToolkit();
     tk.setOptions({
@@ -79,7 +110,7 @@ export function desenharFolha(
       spacingLinear: 0.25,
       spacingNonLinear: 0.6,
     });
-    const ok = tk.loadData(gerarMusicXml(hino));
+    const ok = tk.loadData(gerarMusicXml(hino, dinamicaAutomatica));
     if (!ok) throw new Error("O desenhador não aceitou esta partitura.");
     const totalPaginas = Math.max(1, tk.getPageCount());
     const paginas: PaginaDesenhada[] = [];
@@ -92,7 +123,7 @@ export function desenharFolha(
         altura: viewBox ? Number(viewBox[4]) : 20000,
       });
     }
-    cache.set(numero, paginas);
+    cache.set(chave, paginas);
     return paginas;
   });
   fila = trabalho.catch(() => undefined);

@@ -6,5 +6,10 @@ import tailwindcss from "@tailwindcss/vite";
 export default defineConfig({
   base: "./",
   plugins: [react(), tailwindcss()],
-  build: { outDir: "docs", emptyOutDir: true },
+  build: {
+    outDir: "docs",
+    emptyOutDir: true,
+    // fallback Node do desenho.ts; no navegador o Verovio vem de vendor/
+    rollupOptions: { external: ["verovio/wasm"] },
+  },
 });

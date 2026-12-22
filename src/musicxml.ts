@@ -7,6 +7,7 @@
 // inventada (a base traz `din` vazio; só entra se um dia houver).
 import {
   armadura,
+  duracaoDoCompasso,
   formulaDoCompasso,
   posicoesDosCompassos,
   temposDoCompasso,
@@ -362,6 +363,164 @@ function finsDeCasa(hino: HinoNotas): Map<number, string> {
   return fins;
 }
 
+export interface DinamicaAutomatica {
+  inicial: string;
+  climax: string | null;
+}
+
+interface SinalDinamica {
+  compasso: number;
+  tick: number;
+  xml: string;
+}
+
+/** Camada "Dinâmica automática", mesma regra da coleção da
+ *  Transcrição: marca de abertura, marca de clímax na frase do meio
+ *  com o pico mais alto do soprano (empate: a última), abertura de
+ *  novo na última frase; regulador < até o clímax e > até o retorno.
+ *  Frases pelas vírgulas maiores do impresso (respiros maior=1); sem
+ *  elas, menores; sem vírgula, blocos de 4 compassos. Desenha só na
+ *  última pauta, abaixo, como lá. */
+function sinaisDinamicaAutomatica(
+  hino: HinoNotas,
+  dinamica: DinamicaAutomatica,
+): SinalDinamica[] {
+  const total = hino.partes[0]?.length ?? 0;
+  if (total === 0) return [];
+  const inicio: number[] = [];
+  let acumulado = 0;
+  for (let mi = 0; mi < total; mi++) {
+    inicio.push(acumulado);
+    acumulado += duracaoDoCompasso(hino, mi) || 1920;
+  }
+  const totalTicks = acumulado;
+  const fronteiras = (maior: number) =>
+    [
+      ...new Set(
+        hino.respiros
+          .filter(([, , m]) => m === maior)
+          .map(([comp, tick]) => (inicio[comp] ?? 0) + tick),
+      ),
+    ]
+      .filter((f) => f > 0 && f < totalTicks)
+      .sort((a, b) => a - b);
+  let inicios = [0, ...fronteiras(1)];
+  if (inicios.length < 2) inicios = [0, ...fronteiras(0)];
+  if (inicios.length < 2) {
+    inicios = [0];
+    for (let mi = 4; mi < total; mi += 4) inicios.push(inicio[mi] ?? 0);
+    if (inicios.length < 2 && total >= 2) {
+      inicios.push(inicio[Math.floor(total / 2)] ?? 0);
+    }
+  }
+  const SEMITONS = [0, 2, 4, 5, 7, 9, 11];
+  const soprano: { onset: number; midi: number }[] = [];
+  for (let mi = 0; mi < total; mi++) {
+    let onset = inicio[mi] ?? 0;
+    for (const nota of hino.partes[0]?.[mi] ?? []) {
+      const [grau, alt, oitava, dur, , flags] = nota;
+      if (grau >= 0) {
+        soprano.push({
+          onset,
+          midi: 12 * (oitava + 1) + (SEMITONS[grau] ?? 0) + alt,
+        });
+      }
+      if (!(flags & 64)) onset += dur;
+    }
+  }
+  const frases = inicios.map((ini, i) => {
+    const fim = inicios[i + 1] ?? totalTicks;
+    return {
+      inicio: ini,
+      pico: Math.max(
+        -1,
+        ...soprano
+          .filter((n) => n.onset >= ini && n.onset < fim)
+          .map((n) => n.midi),
+      ),
+    };
+  });
+  const pontos: { valor: string; posicao: number }[] = [
+    { valor: dinamica.inicial, posicao: 0 },
+  ];
+  let posClimax: number | null = null;
+  let posRetorno: number | null = null;
+  if (dinamica.climax) {
+    if (frases.length >= 3) {
+      const meio = frases.slice(1, -1);
+      const melhor = Math.max(...meio.map((f) => f.pico));
+      posClimax =
+        [...meio].reverse().find((f) => f.pico === melhor)?.inicio ??
+        null;
+      posRetorno = frases[frases.length - 1]?.inicio ?? null;
+    } else if (frases.length === 2) {
+      posClimax = frases[1]?.inicio ?? null;
+    } else {
+      const mi = Math.min(
+        total - 1,
+        Math.max(1, Math.floor((total * 2) / 3)),
+      );
+      posClimax = inicio[mi] ?? null;
+    }
+    if (posClimax !== null && posClimax > 0) {
+      pontos.push({ valor: dinamica.climax, posicao: posClimax });
+    } else {
+      posClimax = null;
+    }
+    if (
+      posClimax !== null &&
+      posRetorno !== null &&
+      posRetorno > posClimax
+    ) {
+      pontos.push({ valor: dinamica.inicial, posicao: posRetorno });
+    } else {
+      posRetorno = null;
+    }
+  }
+  const localizar = (posicao: number) => {
+    let mi = 0;
+    for (let i = 0; i < total; i++) {
+      if ((inicio[i] ?? 0) <= posicao) mi = i;
+    }
+    return { compasso: mi, tick: posicao - (inicio[mi] ?? 0) };
+  };
+  const sinais: SinalDinamica[] = pontos.map((ponto) => ({
+    ...localizar(ponto.posicao),
+    xml:
+      '<direction placement="below"><direction-type>' +
+      `<dynamics><${ponto.valor}/></dynamics></direction-type>` +
+      `<offset>${localizar(ponto.posicao).tick}</offset></direction>`,
+  }));
+  const regulador = (
+    tipo: "crescendo" | "diminuendo",
+    de: number,
+    ate: number,
+    numero: number,
+  ) => {
+    sinais.push({
+      ...localizar(de),
+      xml:
+        '<direction placement="below"><direction-type>' +
+        `<wedge type="${tipo}" number="${numero}"/></direction-type>` +
+        `<offset>${localizar(de).tick}</offset></direction>`,
+    });
+    sinais.push({
+      ...localizar(ate),
+      xml:
+        '<direction placement="below"><direction-type>' +
+        `<wedge type="stop" number="${numero}"/></direction-type>` +
+        `<offset>${localizar(ate).tick}</offset></direction>`,
+    });
+  };
+  if (posClimax !== null) {
+    regulador("crescendo", 0, posClimax, 1);
+    if (posRetorno !== null) {
+      regulador("diminuendo", posClimax, posRetorno, 2);
+    }
+  }
+  return sinais;
+}
+
 function compassoXml(
   hino: HinoNotas,
   parte: number,
@@ -369,6 +528,7 @@ function compassoXml(
   posicaoCompasso: number,
   finsCasa: Map<number, string>,
   arcos: Map<string, { inicio: number | null; fim: number | null }>,
+  sinaisDinamica: SinalDinamica[],
 ): string {
   const medida = hino.partes[parte]?.[mi] ?? [];
   const barra = hino.barras[mi] ?? {};
@@ -426,6 +586,14 @@ function compassoXml(
             : `<words>${esc(hino.din)}</words>`) +
           "</direction-type><offset>0</offset></direction>",
       );
+    }
+  }
+
+  // dinâmica automática só na última pauta, abaixo (como na
+  // Transcrição: uma cópia desenhada, na pauta do violoncelo)
+  if (parte === 3) {
+    for (const sinal of sinaisDinamica) {
+      if (sinal.compasso === mi) out.push(sinal.xml);
     }
   }
 
@@ -544,7 +712,13 @@ function compassoXml(
   return out.join("");
 }
 
-export function gerarMusicXml(hino: HinoNotas): string {
+export function gerarMusicXml(
+  hino: HinoNotas,
+  dinamicaAutomatica?: DinamicaAutomatica | null,
+): string {
+  const sinaisDinamica = dinamicaAutomatica
+    ? sinaisDinamicaAutomatica(hino, dinamicaAutomatica)
+    : [];
   const posicoes = posicoesDosCompassos(hino);
   const finsCasa = finsDeCasa(hino);
   const lista = PARTES.map(
@@ -563,6 +737,7 @@ export function gerarMusicXml(hino: HinoNotas): string {
         posicoes[mi] ?? 0,
         finsCasa,
         arcos,
+        sinaisDinamica,
       );
     }
     return `<part id="${definicao.id}">${compassos}</part>`;

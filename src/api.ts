@@ -57,14 +57,20 @@ export const api = {
     const notas = await carregarNotas();
     return { hino: notas[args.numero] ?? null };
   },
-  async renderHymnSheet(args: { numero: string }) {
+  async renderHymnSheet(args: {
+    numero: string;
+    dinamicaAutomatica?: {
+      inicial: "ppp" | "pp" | "p" | "mp" | "mf" | "f" | "ff" | "fff";
+      climax: "ppp" | "pp" | "p" | "mp" | "mf" | "f" | "ff" | "fff" | null;
+    } | null;
+  }) {
     const [notas, desenho] = await Promise.all([
       carregarNotas(),
       import("./desenho"),
     ]);
     const hino = notas[args.numero];
     if (!hino) throw new Error("Hino não encontrado na coleção.");
-    return { paginas: await desenho.desenharFolha(args.numero, hino) };
+    return { paginas: await desenho.desenharFolha(args.numero, hino, args.dinamicaAutomatica ?? null) };
   },
   async saveProfile(args: {
     nome: string; email: string;

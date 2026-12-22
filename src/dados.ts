@@ -43,7 +43,26 @@ export interface HinoInfo {
   ex: string; // expressão
   formula: string; // fórmula de compasso inicial, ex. "6/8"
   compassos: number;
+  // marca de revisão da base única (mesma da coleção da
+  // Transcrição): "divergencia" ⚠ / "incerteza" ◐, só conferir
+  rev?: "divergencia" | "incerteza";
+  revNota?: string;
 }
+
+/** Dinâmica sugerida pelos materiais do Guia Musical, uniforme por
+ *  expressão — mesma tabela do check "Dinâmica automática" da
+ *  Transcrição (dados_hinos.csv, dinamica_sugerida). */
+export const DINAMICA_SUGERIDA: Record<
+  string,
+  { inicial: string; climax: string | null; texto: string }
+> = {
+  "Veneração": { inicial: "mp", climax: "mf", texto: "mp a mf — som suave e reverente" },
+  Solene: { inicial: "mf", climax: "f", texto: "mf a f — som cheio e sustentado" },
+  Humildade: { inicial: "p", climax: "mp", texto: "p a mp — som doce e contido" },
+  "Júbilo": { inicial: "f", climax: null, texto: "f — som vibrante e alegre" },
+  Majestoso: { inicial: "f", climax: null, texto: "f — som grandioso e firme" },
+  "Submissão": { inicial: "mp", climax: null, texto: "mp — som sereno e contido" },
+};
 
 export const INDICE = indiceJson as unknown as HinoInfo[];
 export const infoPorNumero = new Map(INDICE.map((h) => [h.n, h]));

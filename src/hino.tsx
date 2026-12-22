@@ -13,12 +13,14 @@ Repeat,
 SlidersHorizontal,
 Star,
 Trash2,
+Type,
 Undo2,
 Volume2,
 VolumeX,
 } from "lucide-react";
 import { api } from "./api";
 import {
+DINAMICA_SUGERIDA,
 infoPorNumero,
 temposDoCompasso,
 VOZES,
@@ -27,7 +29,13 @@ type HinoNotas,
 } from "./dados";
 import { montarSequencia, Reprodutor } from "./audio";
 import { UnidadeAndamento, type FiguraAndamento } from "./glifos";
-import { Partitura, type Ferramenta, type Traco } from "./partitura";
+import {
+  Partitura,
+  ehTexto,
+  type Anotacao,
+  type Ferramenta,
+  type Traco,
+} from "./partitura";
 
 const CORES = ["#d43a2f", "#1d4ed8", "#15803d", "#7c2d12", "#111827"];
 
@@ -56,7 +64,14 @@ export function TelaHino({
   const [ferramenta, setFerramenta] = useState<Ferramenta>("mover");
   const [cor, setCor] = useState(corInicial);
   const [zoom, setZoom] = useState(1);
-  const [tracos, setTracos] = useState<Traco[]>([]);
+  const [tracos, setTracos] = useState<Anotacao[]>([]);
+  // editor da caixa de texto: indice null = caixa nova no ponto tocado
+  const [editandoTexto, setEditandoTexto] = useState<{
+    indice: number | null;
+    x: number;
+    y: number;
+    texto: string;
+  } | null>(null);
   const [tracoAtual, setTracoAtual] = useState<Traco | null>(null);
   const [confirmarLimpar, setConfirmarLimpar] = useState(false);
 
@@ -73,6 +88,10 @@ export function TelaHino({
   const [compassoAtual, setCompassoAtual] = useState(-1);
   const [tempoAtual, setTempoAtual] = useState(-1);
   const [opcoesAbertas, setOpcoesAbertas] = useState(false);
+  // Dinâmica automática: mesma sugestão da coleção da Transcrição
+  // (pela expressão); desmarcar só esconde a camada da folha
+  const [dinamicaAutomatica, setDinamicaAutomatica] = useState(false);
+  const sugestaoDinamica = info ? DINAMICA_SUGERIDA[info.ex] : undefined;
   const [deCompasso, setDeCompasso] = useState(1);
   const [ateCompasso, setAteCompasso] = useState(0); // 0 = até o fim
   const reprodutor = useRef(new Reprodutor());
@@ -89,7 +108,7 @@ export function TelaHino({
   useEffect(() => {
     if (rabiscosQuery.data) {
       try {
-        const parsed = JSON.parse(rabiscosQuery.data.tracos) as Traco[];
+        const parsed = JSON.parse(rabiscosQuery.data.tracos) as Anotacao[];
         setTracos(Array.isArray(parsed) ? parsed : []);
       } catch {
         setTracos([]);
@@ -98,7 +117,7 @@ export function TelaHino({
   }, [rabiscosQuery.data]);
 
   const salvar = useMutation({
-    mutationFn: (novos: Traco[]) =>
+    mutationFn: (novos: Anotacao[]) =>
       api.saveScribbles({ hino: numero, tracos: JSON.stringify(novos) }),
     onSuccess: () =>
       queryClient.invalidateQueries({ queryKey: ["estado"] }),
@@ -106,7 +125,7 @@ export function TelaHino({
   const salvarRef = useRef(salvar.mutate);
   salvarRef.current = salvar.mutate;
   const timerSalvar = useRef<number | null>(null);
-  const agendarSalvar = (novos: Traco[]) => {
+  const agendarSalvar = (novos: Anotacao[]) => {
     if (timerSalvar.current) window.clearTimeout(timerSalvar.current);
     timerSalvar.current = window.setTimeout(
       () => salvarRef.current(novos),
@@ -257,6 +276,67 @@ export function TelaHino({
     setTracos(novos);
     agendarSalvar(novos);
   };
+  const novoTexto = (p: [number, number]) =>
+    setEditandoTexto({ indice: null, x: p[0], y: p[1], texto: "" });
+  const editarTexto = (indice: number) => {
+    const caixa = tracos[indice];
+    if (caixa && ehTexto(caixa)) {
+      setEditandoTexto({
+        indice,
+        x: caixa.x,
+        y: caixa.y,
+        texto: caixa.texto,
+      });
+    }
+  };
+  const moverTexto = (indice: number, p: [number, number]) => {
+    const novos = tracos.map((a, i) =>
+      i === indice && ehTexto(a) ? { ...a, x: p[0], y: p[1] } : a,
+    );
+    setTracos(novos);
+    agendarSalvar(novos);
+  };
+  const salvarTexto = () => {
+    if (!editandoTexto) return;
+    const texto = editandoTexto.texto.trim();
+    let novos: Anotacao[];
+    if (!texto) {
+      novos =
+        editandoTexto.indice === null
+          ? tracos
+          : tracos.filter((_, i) => i !== editandoTexto.indice);
+    } else if (editandoTexto.indice === null) {
+      novos = [
+        ...tracos,
+        {
+          tipo: "texto" as const,
+          cor,
+          x: editandoTexto.x,
+          y: editandoTexto.y,
+          texto,
+        },
+      ];
+    } else {
+      novos = tracos.map((a, i) =>
+        i === editandoTexto.indice && ehTexto(a)
+          ? { ...a, texto, cor }
+          : a,
+      );
+    }
+    setTracos(novos);
+    setEditandoTexto(null);
+    agendarSalvar(novos);
+  };
+  const apagarTextoEditando = () => {
+    if (!editandoTexto || editandoTexto.indice === null) {
+      setEditandoTexto(null);
+      return;
+    }
+    const novos = tracos.filter((_, i) => i !== editandoTexto.indice);
+    setTracos(novos);
+    setEditandoTexto(null);
+    agendarSalvar(novos);
+  };
   const desfazer = () => {
     const novos = tracos.slice(0, -1);
     setTracos(novos);
@@ -308,8 +388,19 @@ export function TelaHino({
               onPontoTraco={pontoTraco}
               onFimTraco={fimTraco}
               onApagarTraco={apagarTraco}
+              onNovoTexto={novoTexto}
+              onEditarTexto={editarTexto}
+              onMoverTexto={moverTexto}
               onClicarCompasso={clicarCompasso}
               zoom={zoom}
+              dinamicaAutomatica={
+                dinamicaAutomatica && sugestaoDinamica
+                  ? {
+                      inicial: sugestaoDinamica.inicial as "mp",
+                      climax: sugestaoDinamica.climax as "mf" | null,
+                    }
+                  : null
+              }
             />
           </div>
           {/* respiro depois da folha: o último sistema sobe ao topo
@@ -321,11 +412,12 @@ export function TelaHino({
         <div className="absolute top-2 left-2 z-10 flex flex-col items-center gap-1 rounded-full bg-[var(--surface)]/90 p-1 shadow-md backdrop-blur">
           {botaoFerramenta("mover", "Mover", Hand)}
           {botaoFerramenta("caneta", "Rabiscar", PenLine)}
+          {botaoFerramenta("texto", "Escrever texto", Type)}
           {botaoFerramenta("borracha", "Borracha", Eraser)}
           <button
             type="button"
-            aria-label="Desfazer último rabisco"
-            title="Desfazer último rabisco"
+            aria-label="Desfazer última anotação"
+            title="Desfazer última anotação"
             onClick={desfazer}
             disabled={tracos.length === 0}
             className="flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-35"
@@ -334,8 +426,8 @@ export function TelaHino({
           </button>
           <button
             type="button"
-            aria-label="Apagar todos os rabiscos"
-            title="Apagar todos os rabiscos"
+            aria-label="Apagar todas as anotações"
+            title="Apagar todas as anotações"
             onClick={() => setConfirmarLimpar(true)}
             disabled={tracos.length === 0}
             className="flex h-9 w-9 items-center justify-center rounded-full disabled:opacity-35"
@@ -382,21 +474,78 @@ export function TelaHino({
           </div>
         )}
 
-        {/* cores do rabisco: bolinhas menores na lateral direita */}
+        {/* editor da caixa de texto */}
+        {editandoTexto && (
+          <div className="absolute top-2 left-1/2 z-20 w-[min(92vw,24rem)] -translate-x-1/2 rounded-2xl bg-[var(--surface)] p-3 shadow-xl">
+            <label
+              htmlFor="texto-anotacao"
+              className="mb-1.5 block text-sm font-medium"
+            >
+              {editandoTexto.indice === null
+                ? "Nova caixa de texto"
+                : "Editar texto"}
+            </label>
+            <textarea
+              id="texto-anotacao"
+              aria-label="Texto da anotação"
+              autoFocus
+              rows={3}
+              maxLength={500}
+              value={editandoTexto.texto}
+              onChange={(e) =>
+                setEditandoTexto({ ...editandoTexto, texto: e.target.value })
+              }
+              placeholder="Escreva a anotação…"
+              className="w-full resize-none rounded-xl border border-[var(--border)] bg-[var(--surface-alt)] px-3 py-2"
+              style={{ color: cor }}
+            />
+            <div className="mt-2 flex items-center gap-2">
+              <button
+                type="button"
+                onClick={salvarTexto}
+                className="rounded-full bg-[var(--accent)] px-4 py-2 font-medium text-[var(--on-accent)]"
+              >
+                Salvar
+              </button>
+              <button
+                type="button"
+                onClick={() => setEditandoTexto(null)}
+                className="rounded-full bg-[var(--surface-alt)] px-4 py-2"
+              >
+                Cancelar
+              </button>
+              {editandoTexto.indice !== null && (
+                <button
+                  type="button"
+                  onClick={apagarTextoEditando}
+                  className="ml-auto rounded-full bg-red-700 px-4 py-2 font-medium text-white"
+                >
+                  Apagar
+                </button>
+              )}
+            </div>
+            <p className="mt-2 text-xs text-[var(--dim)]">
+              Toque na caixa para editar; arraste para mudar de lugar. A
+              borracha também apaga.
+            </p>
+          </div>
+        )}
+
+        {/* cores da anotação: bolinhas menores na lateral direita */}
         <div
           className="absolute top-2 right-2 z-10 flex flex-col items-center gap-1.5 rounded-full bg-[var(--surface)]/85 p-1.5 shadow-md backdrop-blur"
           role="group"
-          aria-label="Cor do rabisco"
+          aria-label="Cor da anotação"
         >
           {CORES.map((c) => (
             <button
               key={c}
               type="button"
-              aria-label={`Rabisco na cor ${c}`}
+              aria-label={`Anotação na cor ${c}`}
               aria-pressed={cor === c}
               onClick={() => {
                 setCor(c);
-                setFerramenta("caneta");
+                if (ferramenta !== "texto") setFerramenta("caneta");
               }}
               className={`rounded-full border-2 ${
                 cor === c ? "border-[var(--text)]" : "border-black/10"
@@ -558,6 +707,20 @@ export function TelaHino({
 
           {opcoesAbertas && (
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pb-3 text-sm">
+              {sugestaoDinamica && (
+                <label className="flex items-center gap-2">
+                  <input
+                    aria-label="Dinâmica automática"
+                    type="checkbox"
+                    checked={dinamicaAutomatica}
+                    onChange={(e) =>
+                      setDinamicaAutomatica(e.target.checked)
+                    }
+                    className="h-4 w-4 accent-[var(--accent)]"
+                  />
+                  Dinâmica automática ({sugestaoDinamica.texto})
+                </label>
+              )}
               <label className="flex items-center gap-2">
                 <input
                   aria-label="Metrônomo ligado"
