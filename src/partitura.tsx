@@ -144,14 +144,42 @@ export function Partitura({
   } | null>(null);
   const toque = useRef<{ x: number; y: number; t: number } | null>(null);
 
+  // A folha só redesenha quando a camada muda de verdade: a chave é
+  // texto (inicial-clímax), não o objeto — objeto novo a cada render
+  // do pai (no play, a cada tempo) refazia a busca e a folha piscava
+  // com Dinâmica automática marcada.
+  const chaveDinamica = dinamicaAutomatica
+    ? `${dinamicaAutomatica.inicial}-${dinamicaAutomatica.climax ?? ""}`
+    : "";
+  const desenhoDe = useRef<string | null>(null);
   useEffect(() => {
     let cancelado = false;
-    setPaginas(null);
+    // Trocar a camada (marcar/desmarcar a dinâmica) mantém a folha
+    // atual na tela até o desenho novo chegar: nada de apagar para
+    // "Desenhando…" — marcador e rolagem ficam onde estão. Só troca
+    // de hino limpa a folha.
+    if (desenhoDe.current !== numero) setPaginas(null);
     setErro(null);
+    const [inicial, climax] = chaveDinamica.split("-");
     api
-      .renderHymnSheet({ numero, dinamicaAutomatica: dinamicaAutomatica ?? null })
+      .renderHymnSheet({
+        numero,
+        dinamicaAutomatica: chaveDinamica
+          ? {
+              inicial: inicial as NonNullable<
+                typeof dinamicaAutomatica
+              >["inicial"],
+              climax: (climax || null) as NonNullable<
+                typeof dinamicaAutomatica
+              >["climax"],
+            }
+          : null,
+      })
       .then(({ paginas: desenho }) => {
-        if (!cancelado) setPaginas(desenho);
+        if (!cancelado) {
+          desenhoDe.current = numero;
+          setPaginas(desenho);
+        }
       })
       .catch((e: unknown) => {
         if (!cancelado) {
@@ -165,7 +193,7 @@ export function Partitura({
     return () => {
       cancelado = true;
     };
-  }, [numero, tentativa, dinamicaAutomatica]);
+  }, [numero, tentativa, chaveDinamica]);
 
   const larguraFolha = paginas?.[0]?.largura ?? 14000;
   const alturaFolha = paginas
@@ -440,6 +468,21 @@ export function Partitura({
       role="img"
       aria-label="Partitura do hino"
     >
+      {erro && (
+        <div
+          role="alert"
+          className="absolute top-2 left-1/2 z-10 flex -translate-x-1/2 items-center gap-3 rounded-full bg-neutral-900/90 px-4 py-2 text-sm whitespace-nowrap text-white shadow-md"
+        >
+          <span>Não consegui atualizar a folha ({erro}).</span>
+          <button
+            type="button"
+            onClick={() => setTentativa((t) => t + 1)}
+            className="font-medium underline"
+          >
+            Tentar de novo
+          </button>
+        </div>
+      )}
       {paginas.map((pagina, i) => (
         <div
           key={i}

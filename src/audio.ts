@@ -16,7 +16,13 @@ let master: GainNode | null = null;
 
 export function audioCtx(): AudioContext {
   if (!ctx) {
-    ctx = new AudioContext();
+    // Safari antigo só expõe o prefixado webkitAudioContext
+    const AC =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext?: typeof AudioContext })
+        .webkitAudioContext;
+    if (!AC) throw new Error("Web Audio não suportado neste navegador.");
+    ctx = new AC();
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -20;
     comp.ratio.value = 4;
@@ -27,7 +33,7 @@ export function audioCtx(): AudioContext {
     master.gain.value = 0.9;
     master.connect(comp);
   }
-  if (ctx.state === "suspended") void ctx.resume();
+  if (ctx.state === "suspended") void ctx.resume().catch(() => {});
   return ctx;
 }
 

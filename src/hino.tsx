@@ -92,6 +92,20 @@ export function TelaHino({
   // (pela expressão); desmarcar só esconde a camada da folha
   const [dinamicaAutomatica, setDinamicaAutomatica] = useState(false);
   const sugestaoDinamica = info ? DINAMICA_SUGERIDA[info.ex] : undefined;
+  // Objeto estável: montado inline no JSX, ele nascia novo a cada
+  // render — e no play cada tempo/compasso re-renderiza, então a
+  // folha era buscada e redesenhada de novo a cada tempo (a
+  // partitura piscando com Dinâmica automática marcada).
+  const camadaDinamica = useMemo(
+    () =>
+      dinamicaAutomatica && sugestaoDinamica
+        ? {
+            inicial: sugestaoDinamica.inicial as "mp",
+            climax: sugestaoDinamica.climax as "mf" | null,
+          }
+        : null,
+    [dinamicaAutomatica, sugestaoDinamica],
+  );
   const [deCompasso, setDeCompasso] = useState(1);
   const [ateCompasso, setAteCompasso] = useState(0); // 0 = até o fim
   const reprodutor = useRef(new Reprodutor());
@@ -393,14 +407,7 @@ export function TelaHino({
               onMoverTexto={moverTexto}
               onClicarCompasso={clicarCompasso}
               zoom={zoom}
-              dinamicaAutomatica={
-                dinamicaAutomatica && sugestaoDinamica
-                  ? {
-                      inicial: sugestaoDinamica.inicial as "mp",
-                      climax: sugestaoDinamica.climax as "mf" | null,
-                    }
-                  : null
-              }
+              dinamicaAutomatica={camadaDinamica}
             />
           </div>
           {/* respiro depois da folha: o último sistema sobe ao topo

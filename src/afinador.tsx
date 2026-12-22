@@ -112,6 +112,110 @@ function detectarPitch(buffer: Float32Array, sampleRate: number): number {
   return sampleRate / (maxPos + ajuste);
 }
 
+interface ErroMic {
+  titulo: string;
+  detalhe: string;
+}
+
+function erroNomeado(nome: string, mensagem: string): Error {
+  const erro = new Error(mensagem);
+  erro.name = nome;
+  return erro;
+}
+
+/** Pede o microfone: primeiro sem os processamentos que achatam o som
+ *  da corda (eco/ruído/ganho automático), como preferência — nunca
+ *  como exigência, porque aparelho que não aceita a configuração
+ *  recusava a ativação inteira (OverconstrainedError). Se mesmo assim
+ *  recusar, tenta o pedido simples { audio: true }. Permissão negada
+ *  não tenta de novo: só o usuário libera. */
+async function pedirMicrofone(): Promise<MediaStream> {
+  const tentativas: MediaStreamConstraints[] = [
+    {
+      audio: {
+        echoCancellation: { ideal: false },
+        noiseSuppression: { ideal: false },
+        autoGainControl: { ideal: false },
+        channelCount: { ideal: 1 },
+      },
+    },
+    { audio: true },
+  ];
+  let ultimoErro: unknown = null;
+  for (const restricoes of tentativas) {
+    try {
+      return await navigator.mediaDevices.getUserMedia(restricoes);
+    } catch (e) {
+      ultimoErro = e;
+      const nome = e instanceof Error ? e.name : "";
+      if (
+        nome !== "OverconstrainedError" &&
+        nome !== "NotReadableError" &&
+        nome !== "TypeError"
+      ) {
+        throw e;
+      }
+    }
+  }
+  throw ultimoErro;
+}
+
+/** Traduz a recusa do aparelho em recado claro, com o que fazer.
+ *  O nome do erro vai junto para o usuário poder reportar exato. */
+function mensagemErroMic(e: unknown): ErroMic {
+  const nome = e instanceof Error ? e.name : "";
+  const codigo = nome && nome !== "Error" ? ` (${nome})` : "";
+  const deOuvido =
+    "Enquanto isso, dá para ouvir o som de cada corda nos botões abaixo e afinar de ouvido.";
+  switch (nome) {
+    case "NotAllowedError":
+    case "PermissionDeniedError":
+    case "SecurityError":
+      return {
+        titulo: `Permissão do microfone negada ou bloqueada${codigo}`,
+        detalhe: `Toque em "Tentar de novo" e escolha Permitir quando o aparelho perguntar. Se ele não perguntar mais, libere o microfone nos ajustes do navegador para este site (cadeado ou ⋮ → Permissões → Microfone) e volte aqui. Se você está dentro de um app que não libera o microfone para a página, abra o Hinário pelo navegador (Chrome ou Safari). ${deOuvido}`,
+      };
+    case "ContextoInseguro":
+      return {
+        titulo: "Este contexto não libera o microfone",
+        detalhe: `O microfone só funciona em página segura (HTTPS) aberta no navegador. Abra o Hinário pelo endereço https no Chrome ou Safari atualizado e tente de novo. ${deOuvido}`,
+      };
+    case "SemSuporte":
+      return {
+        titulo: "Este navegador não oferece microfone à página",
+        detalhe: `Atualize o navegador ou abra o Hinário no Chrome ou Safari atualizado e tente de novo. ${deOuvido}`,
+      };
+    case "NotFoundError":
+    case "DevicesNotFoundError":
+      return {
+        titulo: `Nenhum microfone encontrado${codigo}`,
+        detalhe: `O aparelho não apresentou microfone disponível. Confira se ele não está desativado nos ajustes e tente de novo. ${deOuvido}`,
+      };
+    case "NotReadableError":
+    case "TrackStartError":
+      return {
+        titulo: `Microfone ocupado ou inacessível${codigo}`,
+        detalhe: `Outro app ou uma chamada pode estar usando o microfone. Feche o que estiver usando, aguarde uns segundos e tente de novo. ${deOuvido}`,
+      };
+    case "OverconstrainedError":
+    case "ConstraintNotSatisfiedError":
+      return {
+        titulo: `O aparelho recusou a configuração do microfone${codigo}`,
+        detalhe: `Tente de novo; se repetir, abra o Hinário em outro navegador do aparelho. ${deOuvido}`,
+      };
+    case "AbortError":
+      return {
+        titulo: `A ativação foi interrompida${codigo}`,
+        detalhe: `Toque em "Tentar de novo" e aguarde o pedido de permissão aparecer. ${deOuvido}`,
+      };
+    default:
+      return {
+        titulo: `Não consegui ativar o microfone${codigo}`,
+        detalhe: `Toque em "Tentar de novo". Se repetir, anote o código acima e me conte. ${deOuvido}`,
+      };
+  }
+}
+
 export function TelaAfinador({
   instrumentoInicial,
   laRef,
@@ -124,11 +228,13 @@ export function TelaAfinador({
   );
   const [cordaSel, setCordaSel] = useState(2);
   const [ouvindo, setOuvindo] = useState(false);
-  const [erroMic, setErroMic] = useState<string | null>(null);
+  const [ativando, setAtivando] = useState(false);
+  const [erroMic, setErroMic] = useState<ErroMic | null>(null);
   const [freq, setFreq] = useState<number | null>(null);
   const [tomTocando, setTomTocando] = useState<number | null>(null);
   const pararTom = useRef<(() => void) | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
+  const fonteRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const rafRef = useRef<number | null>(null);
   const suavizada = useRef<number | null>(null);
 
@@ -138,6 +244,9 @@ export function TelaAfinador({
 
   const pararMic = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    fonteRef.current?.disconnect();
+    fonteRef.current = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
     setOuvindo(false);
@@ -149,6 +258,7 @@ export function TelaAfinador({
     () => () => {
       pararTom.current?.();
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      fonteRef.current?.disconnect();
       streamRef.current?.getTracks().forEach((t) => t.stop());
     },
     [],
@@ -159,21 +269,45 @@ export function TelaAfinador({
       pararMic();
       return;
     }
+    if (ativando) return;
     setErroMic(null);
+    setAtivando(true);
+    let stream: MediaStream | null = null;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: false,
-          noiseSuppression: false,
-          autoGainControl: false,
-        },
-      });
-      streamRef.current = stream;
+      if (!window.isSecureContext) {
+        throw erroNomeado(
+          "ContextoInseguro",
+          "microfone exige contexto seguro (HTTPS)",
+        );
+      }
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw erroNomeado(
+          "SemSuporte",
+          "navigator.mediaDevices indisponível neste navegador/contexto",
+        );
+      }
+      // O AudioContext nasce ainda dentro do toque do usuário, antes
+      // de esperar a permissão: criado depois do await, o iOS o
+      // deixava suspenso e o analisador só recebia silêncio.
       const ac = audioCtx();
+      stream = await pedirMicrofone();
+      streamRef.current = stream;
+      if (ac.state !== "running") await ac.resume();
       const fonte = ac.createMediaStreamSource(stream);
+      fonteRef.current = fonte;
       const analisador = ac.createAnalyser();
       analisador.fftSize = 4096;
       fonte.connect(analisador);
+      // se o aparelho desligar o microfone no meio (chamada, outro
+      // app), avisa em vez de deixar o ponteiro morto sem explicação
+      stream.getAudioTracks()[0]?.addEventListener("ended", () => {
+        pararMic();
+        setErroMic({
+          titulo: "O microfone foi desligado",
+          detalhe:
+            'O aparelho encerrou a captura (chamada ou outro app pode ter tomado o microfone). Toque em "Tentar de novo" para ativar outra vez.',
+        });
+      });
       const buffer = new Float32Array(analisador.fftSize);
       setOuvindo(true);
       let ultimo = 0;
@@ -195,10 +329,16 @@ export function TelaAfinador({
         }
       };
       rafRef.current = requestAnimationFrame(loop);
-    } catch {
-      setErroMic(
-        "Não consegui acessar o microfone. Você ainda pode ouvir o som de cada corda nos botões abaixo e afinar de ouvido.",
-      );
+    } catch (e) {
+      // não deixa captura aberta se algo falhou depois da permissão
+      stream?.getTracks().forEach((t) => t.stop());
+      if (streamRef.current === stream) streamRef.current = null;
+      fonteRef.current?.disconnect();
+      fonteRef.current = null;
+      setOuvindo(false);
+      setErroMic(mensagemErroMic(e));
+    } finally {
+      setAtivando(false);
     }
   };
 
@@ -239,9 +379,11 @@ export function TelaAfinador({
   const afinado = cents !== null && Math.abs(cents) <= 5;
   const recado =
     cents === null
-      ? ouvindo
-        ? "Toque a corda solta…"
-        : "Ligue o microfone e toque a corda solta."
+      ? ativando
+        ? "Ativando o microfone… permita quando o aparelho perguntar."
+        : ouvindo
+          ? "Toque a corda solta…"
+          : "Ligue o microfone e toque a corda solta."
       : afinado
         ? "Afinado!"
         : cents < -25
@@ -407,19 +549,41 @@ export function TelaAfinador({
           type="button"
           onClick={ouvir}
           aria-pressed={ouvindo}
-          className={`mx-auto mt-4 flex items-center gap-2 rounded-full px-5 py-3 font-medium ${
+          aria-busy={ativando}
+          disabled={ativando}
+          className={`mx-auto mt-4 flex items-center gap-2 rounded-full px-5 py-3 font-medium disabled:opacity-60 ${
             ouvindo
               ? "bg-red-700 text-white"
               : "bg-[var(--accent)] text-[var(--on-accent)]"
           }`}
         >
           {ouvindo ? <MicOff size={19} /> : <Mic size={19} />}
-          {ouvindo ? "Parar de ouvir" : "Ouvir pelo microfone"}
+          {ativando
+            ? "Ativando microfone…"
+            : ouvindo
+              ? "Parar de ouvir"
+              : "Ouvir pelo microfone"}
         </button>
         {erroMic && (
-          <p className="mt-3 text-center text-sm text-red-600 dark:text-red-400">
-            {erroMic}
-          </p>
+          <div
+            role="alert"
+            className="mx-auto mt-4 max-w-md rounded-2xl bg-red-50 p-4 text-left dark:bg-red-950/40"
+          >
+            <p className="text-sm font-semibold text-red-700 dark:text-red-300">
+              {erroMic.titulo}
+            </p>
+            <p className="mt-1 text-sm text-red-700/90 dark:text-red-200/90">
+              {erroMic.detalhe}
+            </p>
+            <button
+              type="button"
+              onClick={ouvir}
+              disabled={ativando}
+              className="mt-3 rounded-full bg-red-700 px-4 py-2 text-sm font-medium text-white disabled:opacity-60"
+            >
+              {ativando ? "Ativando microfone…" : "Tentar de novo"}
+            </button>
+          </div>
         )}
       </div>
 
